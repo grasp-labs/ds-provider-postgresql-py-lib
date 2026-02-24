@@ -5,6 +5,14 @@
 PostgreSQL Linked Service
 
 This module implements a linked service for PostgreSQL databases.
+
+Example:
+    >>> linked_service = PostgreSQLLinkedService(
+    ...     settings=PostgreSQLLinkedServiceSettings(
+    ...         uri="postgresql://user:password@localhost:5432/mydb",
+    ...     ),
+    ... )
+    >>> linked_service.connect()
 """
 
 from dataclasses import dataclass, field
@@ -15,7 +23,12 @@ from ds_resource_plugin_py_lib.common.resource.linked_service import (
     LinkedService,
     LinkedServiceSettings,
 )
+from ds_resource_plugin_py_lib.common.resource.linked_service.errors import (
+    AuthenticationError,
+    ConnectionError,
+)
 from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import Pool
 
 from ..enums import ResourceType
@@ -78,6 +91,7 @@ class PostgreSQLLinkedService(
     def type(self) -> ResourceType:
         """
         Get the type of the linked service.
+
         Returns:
             ResourceType
         """
@@ -91,6 +105,24 @@ class PostgreSQLLinkedService(
         Returns:
             Engine | None: The engine if initialized, None otherwise.
         """
+        return self._engine
+
+    @property
+    def connection(self) -> Engine:
+        """
+        Get the established backend connection object.
+
+        Returns:
+            Engine: The initialized SQLAlchemy engine.
+
+        Raises:
+            ConnectionError: If connect() has not been called successfully.
+        """
+        if self._engine is None:
+            raise ConnectionError(
+                message="Connection has not been established. Call connect() first.",
+                details={"provider": self.type.value},
+            )
         return self._engine
 
     @property
@@ -117,14 +149,28 @@ class PostgreSQLLinkedService(
         if self._engine is not None:
             return
 
-        self._engine = create_engine(
-            url=self.settings.uri,
-            pool_size=self.settings.pool_size,
-            max_overflow=self.settings.max_overflow,
-            pool_timeout=self.settings.pool_timeout,
-            pool_recycle=self.settings.pool_recycle,
-        )
-        logger.debug("Connection pool created successfully.")
+        try:
+            self._engine = create_engine(
+                url=self.settings.uri,
+                pool_size=self.settings.pool_size,
+                max_overflow=self.settings.max_overflow,
+                pool_timeout=self.settings.pool_timeout,
+                pool_recycle=self.settings.pool_recycle,
+            )
+            with self._engine.connect():
+                pass
+            logger.debug("Connection pool created successfully.")
+        except SQLAlchemyError as exc:
+            self._engine = None
+            if self._is_authentication_error(exc):
+                raise AuthenticationError(
+                    message=f"Failed to authenticate with PostgreSQL: {exc!s}",
+                    details={"provider": self.type.value},
+                ) from exc
+            raise ConnectionError(
+                message=f"Failed to establish PostgreSQL connection: {exc!s}",
+                details={"provider": self.type.value},
+            ) from exc
 
     def test_connection(self) -> tuple[bool, str]:
         """
@@ -144,8 +190,31 @@ class PostgreSQLLinkedService(
                 result = conn.execute(text("SELECT 1"))
                 result.fetchone()
             return True, "Connection successfully tested"
-        except Exception as e:
-            return False, f"Connection test failed: {e!s}"
+        except Exception as exc:
+            return False, f"Connection test failed: {exc!s}"
+
+    def _is_authentication_error(self, error: Exception) -> bool:
+        """
+        Detect authentication failures from SQLAlchemy/driver exceptions.
+
+        Args:
+            error: The exception to check.
+
+        Returns:
+            bool: True if the error is an authentication error, False otherwise.
+        """
+        sql_state = getattr(getattr(error, "orig", None), "pgcode", None)
+        if sql_state in {"28P01", "28000"}:
+            return True
+
+        message = str(error).lower()
+        auth_markers = (
+            "password authentication failed",
+            "authentication failed",
+            "invalid password",
+            "role does not exist",
+        )
+        return any(marker in message for marker in auth_markers)
 
     def close(self) -> None:
         """
