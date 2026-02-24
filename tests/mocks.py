@@ -52,6 +52,15 @@ class MockEngine:
         context_manager.__exit__ = MagicMock(return_value=None)
         return context_manager
 
+    def connect(self) -> Any:
+        """
+        Return a context manager that yields a mock connection.
+        """
+        context_manager = MagicMock()
+        context_manager.__enter__ = MagicMock(return_value=self._connection)
+        context_manager.__exit__ = MagicMock(return_value=None)
+        return context_manager
+
 
 class MockTable:
     """

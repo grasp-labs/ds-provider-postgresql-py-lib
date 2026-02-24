@@ -5,9 +5,9 @@
 PostgreSQLDataset create() method tests.
 
 Covers:
-- create() method with various modes (append, replace, fail).
+- create() method with additive insert behavior.
 - Error handling (connection errors, empty content).
-- Schema and index configuration.
+- Schema and table creation behavior.
 - Exception wrapping into WriteError.
 """
 
@@ -20,7 +20,6 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 import pytest
 from ds_resource_plugin_py_lib.common.resource.dataset.errors import CreateError
-from ds_resource_plugin_py_lib.common.resource.linked_service.errors import ConnectionError
 
 from ds_provider_postgresql_py_lib.dataset.postgresql import (
     CreateSettings,
@@ -36,7 +35,7 @@ from tests.mocks import create_mock_linked_service, create_test_dataframe
 
 def test_create_raises_when_connection_is_missing() -> None:
     """
-    It raises ConnectionError when called without an initialized connection.
+    It wraps missing connection failures in CreateError.
     """
     props = PostgreSQLDatasetSettings(table="test_table")
     linked_service = PostgreSQLLinkedService(
@@ -55,13 +54,14 @@ def test_create_raises_when_connection_is_missing() -> None:
         settings=props,
     )
     dataset.input = create_test_dataframe()
-    with pytest.raises(ConnectionError):
+    with pytest.raises(CreateError) as exc_info:
         dataset.create()
+    assert "connection has not been established" in exc_info.value.message.lower()
 
 
-def test_create_raises_when_input_is_empty() -> None:
+def test_create_noop_when_input_is_empty() -> None:
     """
-    It raises CreateError when input is empty or None.
+    It no-ops when input is empty.
     """
     props = PostgreSQLDatasetSettings(table="test_table")
     linked_service = create_mock_linked_service()
@@ -73,15 +73,14 @@ def test_create_raises_when_input_is_empty() -> None:
         settings=props,
     )
     dataset.input = pd.DataFrame()
-    with pytest.raises(CreateError) as exc_info:
-        dataset.create()
-    assert exc_info.value.status_code == 400
-    assert "empty" in exc_info.value.message.lower()
+    dataset.create()
+    assert dataset.output is not None
+    assert dataset.output.empty
 
 
-def test_create_raises_when_input_is_none() -> None:
+def test_create_noop_when_input_is_none() -> None:
     """
-    It raises CreateError when input is None.
+    It no-ops when input is None.
     """
     props = PostgreSQLDatasetSettings(table="test_table")
     linked_service = create_mock_linked_service()
@@ -92,21 +91,47 @@ def test_create_raises_when_input_is_none() -> None:
         linked_service=cast("Any", linked_service),
         settings=props,
     )
-    dataset.input = None
-    with pytest.raises(CreateError) as exc_info:
+    dataset.input = cast("Any", None)
+    dataset.create()
+    assert dataset.output is not None
+    assert dataset.output.empty
+
+
+def test_create_writes_data_when_table_exists() -> None:
+    """
+    It inserts data into an existing table.
+    """
+    props = PostgreSQLDatasetSettings(table="test_table")
+    linked_service = create_mock_linked_service()
+    dataset = PostgreSQLDataset(
+        id=uuid.uuid4(),
+        name="test-dataset",
+        version="1.0.0",
+        linked_service=cast("Any", linked_service),
+        settings=props,
+    )
+    df = create_test_dataframe()
+    dataset.input = df
+    mock_table = MagicMock()
+    dataset._get_table = MagicMock(return_value=mock_table)  # type: ignore[method-assign]
+    dataset._copy_into_table = MagicMock()  # type: ignore[method-assign]
+    mock_inspector = MagicMock()
+    mock_inspector.has_table.return_value = True
+
+    with patch("ds_provider_postgresql_py_lib.dataset.postgresql.inspect", return_value=mock_inspector):
         dataset.create()
-    assert exc_info.value.status_code == 400
+    dataset._copy_into_table.assert_called_once()  # type: ignore[attr-defined]
+    call_args = dataset._copy_into_table.call_args[0]  # type: ignore[attr-defined]
+    assert call_args[0] == cast("Any", linked_service)._engine._connection
+    assert call_args[1] == mock_table
+    assert cast("pd.DataFrame", call_args[2]).equals(df)
 
 
-@patch("pandas.DataFrame.to_sql")
-def test_create_writes_data_with_append_mode(mock_to_sql: MagicMock) -> None:
+def test_create_inserts_when_table_exists_with_default_settings() -> None:
     """
-    It writes data using append mode.
+    It inserts data when table exists using default settings.
     """
-    props = PostgreSQLDatasetSettings(
-        table="test_table",
-        create=CreateSettings(mode="append"),
-    )
+    props = PostgreSQLDatasetSettings(table="test_table")
     linked_service = create_mock_linked_service()
     dataset = PostgreSQLDataset(
         id=uuid.uuid4(),
@@ -117,23 +142,25 @@ def test_create_writes_data_with_append_mode(mock_to_sql: MagicMock) -> None:
     )
     df = create_test_dataframe()
     dataset.input = df
-    dataset.create()
-    mock_to_sql.assert_called_once()
-    call_kwargs = mock_to_sql.call_args[1]
-    assert call_kwargs["name"] == "test_table"
-    assert call_kwargs["if_exists"] == "append"
-    assert call_kwargs["schema"] == "public"
+    mock_table = MagicMock()
+    dataset._get_table = MagicMock(return_value=mock_table)  # type: ignore[method-assign]
+    dataset._copy_into_table = MagicMock()  # type: ignore[method-assign]
+    mock_inspector = MagicMock()
+    mock_inspector.has_table.return_value = True
+    with patch("ds_provider_postgresql_py_lib.dataset.postgresql.inspect", return_value=mock_inspector):
+        dataset.create()
+    dataset._copy_into_table.assert_called_once()  # type: ignore[attr-defined]
+    call_args = dataset._copy_into_table.call_args[0]  # type: ignore[attr-defined]
+    assert call_args[0] == cast("Any", linked_service)._engine._connection
+    assert call_args[1] == mock_table
+    assert cast("pd.DataFrame", call_args[2]).equals(df)
 
 
-@patch("pandas.DataFrame.to_sql")
-def test_create_writes_data_with_replace_mode(mock_to_sql: MagicMock) -> None:
+def test_create_creates_table_when_missing() -> None:
     """
-    It writes data using replace mode.
+    It builds and creates a table when target table is missing.
     """
-    props = PostgreSQLDatasetSettings(
-        table="test_table",
-        create=CreateSettings(mode="replace"),
-    )
+    props = PostgreSQLDatasetSettings(table="test_table")
     linked_service = create_mock_linked_service()
     dataset = PostgreSQLDataset(
         id=uuid.uuid4(),
@@ -144,68 +171,32 @@ def test_create_writes_data_with_replace_mode(mock_to_sql: MagicMock) -> None:
     )
     df = create_test_dataframe()
     dataset.input = df
-    dataset.create()
-    call_kwargs = mock_to_sql.call_args[1]
-    assert call_kwargs["if_exists"] == "replace"
+    mock_table = MagicMock()
+    dataset._build_table_from_input = MagicMock(return_value=mock_table)  # type: ignore[method-assign]
+    dataset._copy_into_table = MagicMock()  # type: ignore[method-assign]
+    mock_inspector = MagicMock()
+    mock_inspector.has_table.return_value = False
+
+    with patch("ds_provider_postgresql_py_lib.dataset.postgresql.inspect", return_value=mock_inspector):
+        dataset.create()
+    dataset._build_table_from_input.assert_called_once()  # type: ignore[attr-defined]
+    build_call_args = dataset._build_table_from_input.call_args[0]  # type: ignore[attr-defined]
+    assert cast("pd.DataFrame", build_call_args[0]).equals(df)
+    mock_table.create.assert_called_once_with(bind=cast("Any", linked_service)._engine._connection)
+    dataset._copy_into_table.assert_called_once()  # type: ignore[attr-defined]
+    copy_call_args = dataset._copy_into_table.call_args[0]  # type: ignore[attr-defined]
+    assert copy_call_args[0] == cast("Any", linked_service)._engine._connection
+    assert copy_call_args[1] == mock_table
+    assert cast("pd.DataFrame", copy_call_args[2]).equals(df)
 
 
-@patch("pandas.DataFrame.to_sql")
-def test_create_writes_data_with_fail_mode(mock_to_sql: MagicMock) -> None:
+def test_create_uses_custom_schema() -> None:
     """
-    It writes data using fail mode.
-    """
-    props = PostgreSQLDatasetSettings(
-        table="test_table",
-        create=CreateSettings(mode="fail"),
-    )
-    linked_service = create_mock_linked_service()
-    dataset = PostgreSQLDataset(
-        id=uuid.uuid4(),
-        name="test-dataset",
-        version="1.0.0",
-        linked_service=cast("Any", linked_service),
-        settings=props,
-    )
-    df = create_test_dataframe()
-    dataset.input = df
-    dataset.create()
-    call_kwargs = mock_to_sql.call_args[1]
-    assert call_kwargs["if_exists"] == "fail"
-
-
-@patch("pandas.DataFrame.to_sql")
-def test_create_uses_index_when_specified(mock_to_sql: MagicMock) -> None:
-    """
-    It includes index when index property is True.
-    """
-    props = PostgreSQLDatasetSettings(
-        table="test_table",
-        create=CreateSettings(index=True),
-    )
-    linked_service = create_mock_linked_service()
-    dataset = PostgreSQLDataset(
-        id=uuid.uuid4(),
-        name="test-dataset",
-        version="1.0.0",
-        linked_service=cast("Any", linked_service),
-        settings=props,
-    )
-    df = create_test_dataframe()
-    dataset.input = df
-    dataset.create()
-    call_kwargs = mock_to_sql.call_args[1]
-    assert call_kwargs["index"] is True
-
-
-@patch("pandas.DataFrame.to_sql")
-def test_create_uses_custom_schema(mock_to_sql: MagicMock) -> None:
-    """
-    It uses custom schema when specified.
+    It checks table existence against the configured custom schema.
     """
     props = PostgreSQLDatasetSettings(
         table="test_table",
         schema="custom_schema",
-        create=CreateSettings(index=True),
     )
     linked_service = create_mock_linked_service()
     dataset = PostgreSQLDataset(
@@ -217,17 +208,86 @@ def test_create_uses_custom_schema(mock_to_sql: MagicMock) -> None:
     )
     df = create_test_dataframe()
     dataset.input = df
-    dataset.create()
-    call_kwargs = mock_to_sql.call_args[1]
-    assert call_kwargs["schema"] == "custom_schema"
+    dataset._build_table_from_input = MagicMock()  # type: ignore[method-assign]
+    dataset._copy_into_table = MagicMock()  # type: ignore[method-assign]
+    mock_inspector = MagicMock()
+    mock_inspector.has_table.return_value = False
+
+    with patch("ds_provider_postgresql_py_lib.dataset.postgresql.inspect", return_value=mock_inspector):
+        dataset.create()
+
+    mock_inspector.has_table.assert_called_once_with("test_table", schema="custom_schema")
+    dataset._build_table_from_input.assert_called_once()  # type: ignore[attr-defined]
+    dataset._copy_into_table.assert_called_once()  # type: ignore[attr-defined]
 
 
-@patch("pandas.DataFrame.to_sql")
-def test_create_wraps_exception_into_write_error(mock_to_sql: MagicMock) -> None:
+def test_create_raises_when_primary_key_columns_missing() -> None:
     """
-    It wraps exceptions into CreateError with correct details.
+    It raises CreateError when primary_key is enabled without columns.
     """
-    mock_to_sql.side_effect = Exception("Database error")
+    props = PostgreSQLDatasetSettings(
+        table="test_table",
+        create=CreateSettings(primary_key=True),
+    )
+    linked_service = create_mock_linked_service()
+    dataset = PostgreSQLDataset(
+        id=uuid.uuid4(),
+        name="test-dataset",
+        version="1.0.0",
+        linked_service=cast("Any", linked_service),
+        settings=props,
+    )
+    dataset.input = create_test_dataframe()
+    mock_inspector = MagicMock()
+    mock_inspector.has_table.return_value = False
+
+    with (
+        patch("ds_provider_postgresql_py_lib.dataset.postgresql.inspect", return_value=mock_inspector),
+        pytest.raises(CreateError) as exc_info,
+    ):
+        dataset.create()
+    assert exc_info.value.status_code == 400
+    assert "primary key columns" in exc_info.value.message.lower()
+
+
+def test_create_builds_table_when_primary_key_enabled() -> None:
+    """
+    It builds a table when primary_key is enabled.
+    """
+    props = PostgreSQLDatasetSettings(
+        table="test_table",
+        create=CreateSettings(primary_key=True, primary_key_columns=["id"]),
+    )
+    linked_service = create_mock_linked_service()
+    dataset = PostgreSQLDataset(
+        id=uuid.uuid4(),
+        name="test-dataset",
+        version="1.0.0",
+        linked_service=cast("Any", linked_service),
+        settings=props,
+    )
+    df = create_test_dataframe()
+    dataset.input = df
+    mock_table = MagicMock()
+    dataset._build_table_from_input = MagicMock(return_value=mock_table)  # type: ignore[method-assign]
+    dataset._copy_into_table = MagicMock()  # type: ignore[method-assign]
+    mock_inspector = MagicMock()
+    mock_inspector.has_table.return_value = False
+
+    with patch("ds_provider_postgresql_py_lib.dataset.postgresql.inspect", return_value=mock_inspector):
+        dataset.create()
+
+    dataset._build_table_from_input.assert_called_once()  # type: ignore[attr-defined]
+    call_args = dataset._build_table_from_input.call_args  # type: ignore[attr-defined]
+    built_input = cast("Any", call_args.args[0])
+    assert built_input.to_dict("records") == df.to_dict("records")
+    assert call_args.kwargs == {}
+
+
+def test_create_wraps_exception_into_write_error() -> None:
+    """
+    It wraps backend write failures into CreateError with details.
+    """
     props = PostgreSQLDatasetSettings(table="test_table")
     linked_service = create_mock_linked_service()
     dataset = PostgreSQLDataset(
@@ -239,7 +299,16 @@ def test_create_wraps_exception_into_write_error(mock_to_sql: MagicMock) -> None
     )
     df = create_test_dataframe()
     dataset.input = df
-    with pytest.raises(CreateError) as exc_info:
+    mock_table = MagicMock()
+    dataset._get_table = MagicMock(return_value=mock_table)  # type: ignore[method-assign]
+    dataset._copy_into_table = MagicMock(side_effect=Exception("Database error"))  # type: ignore[method-assign]
+    mock_inspector = MagicMock()
+    mock_inspector.has_table.return_value = True
+
+    with (
+        patch("ds_provider_postgresql_py_lib.dataset.postgresql.inspect", return_value=mock_inspector),
+        pytest.raises(CreateError) as exc_info,
+    ):
         dataset.create()
     assert exc_info.value.status_code == 500
     assert "failed to write" in exc_info.value.message.lower()

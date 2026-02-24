@@ -18,7 +18,7 @@ def test_resource_type_linked_service_value() -> None:
     """
     It exposes the correct linked service type value.
     """
-    assert ResourceType.LINKED_SERVICE == "DS.RESOURCE.LINKED_SERVICE.POSTGRESQL"
+    assert ResourceType.LINKED_SERVICE == "ds.resource.linked_service.postgresql"
     assert isinstance(ResourceType.LINKED_SERVICE, str)
 
 
@@ -26,7 +26,7 @@ def test_resource_type_dataset_value() -> None:
     """
     It exposes the correct dataset type value.
     """
-    assert ResourceType.DATASET == "DS.RESOURCE.DATASET.POSTGRESQL"
+    assert ResourceType.DATASET == "ds.resource.dataset.postgresql"
     assert isinstance(ResourceType.DATASET, str)
 
 
@@ -42,6 +42,6 @@ def test_resource_type_enum_comparison() -> None:
     """
     It supports equality comparison with strings.
     """
-    assert ResourceType.LINKED_SERVICE == "DS.RESOURCE.LINKED_SERVICE.POSTGRESQL"
-    assert ResourceType.DATASET == "DS.RESOURCE.DATASET.POSTGRESQL"
+    assert ResourceType.LINKED_SERVICE == "ds.resource.linked_service.postgresql"
+    assert ResourceType.DATASET == "ds.resource.dataset.postgresql"
     assert ResourceType.LINKED_SERVICE != ResourceType.DATASET
