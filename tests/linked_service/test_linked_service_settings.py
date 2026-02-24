@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
+from ds_resource_plugin_py_lib.common.resource.linked_service.errors import ConnectionError
+
 from ds_provider_postgresql_py_lib.enums import ResourceType
 from ds_provider_postgresql_py_lib.linked_service.postgresql import (
     PostgreSQLLinkedService,
@@ -35,9 +38,9 @@ def test_linked_service_type_is_linked_service() -> None:
     assert linked_service.type == ResourceType.LINKED_SERVICE
 
 
-def test_engine_is_none_before_connect() -> None:
+def test_connection_raises_before_connect() -> None:
     """
-    It returns None for engine property before connect() is called.
+    It raises ConnectionError for connection property before connect().
     """
     props = PostgreSQLLinkedServiceSettings(uri="postgresql://user:pass@localhost/db")
     linked_service = PostgreSQLLinkedService(
@@ -46,7 +49,8 @@ def test_engine_is_none_before_connect() -> None:
         version="1.0.0",
         settings=props,
     )
-    assert linked_service.engine is None
+    with pytest.raises(ConnectionError):
+        _ = linked_service.connection
 
 
 def test_pool_is_none_before_connect() -> None:

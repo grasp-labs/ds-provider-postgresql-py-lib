@@ -14,14 +14,14 @@ Covers:
 from __future__ import annotations
 
 import uuid
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
 from ds_resource_plugin_py_lib.common.resource.dataset.errors import ReadError
-from ds_resource_plugin_py_lib.common.resource.linked_service.errors import ConnectionError
 from sqlalchemy import Column, Integer, MetaData, String, Table
+from sqlalchemy.exc import NoSuchTableError
 
 from ds_provider_postgresql_py_lib.dataset.postgresql import (
     PostgreSQLDataset,
@@ -34,10 +34,21 @@ from ds_provider_postgresql_py_lib.linked_service.postgresql import (
 )
 from tests.mocks import create_mock_linked_service, create_test_dataframe
 
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+
+def _mock_read_rows(linked_service: Any, rows: Sequence[dict[Any, Any]]) -> None:
+    mock_result = MagicMock()
+    mock_mappings = MagicMock()
+    mock_mappings.all.return_value = rows
+    mock_result.mappings.return_value = mock_mappings
+    cast("Any", linked_service)._engine._connection.execute.return_value = mock_result
+
 
 def test_read_raises_when_connection_is_missing() -> None:
     """
-    It raises ConnectionError when read is called without an initialized connection.
+    It wraps missing connection failures into ReadError.
     """
     props = PostgreSQLDatasetSettings(table="test_table")
     linked_service = PostgreSQLLinkedService(
@@ -53,13 +64,13 @@ def test_read_raises_when_connection_is_missing() -> None:
         linked_service=cast("Any", linked_service),
         settings=props,
     )
-    with pytest.raises(ConnectionError):
+    with pytest.raises(ReadError) as exc_info:
         dataset.read()
+    assert "failed to read data" in exc_info.value.message.lower()
 
 
-@patch("pandas.read_sql")
 @patch("ds_provider_postgresql_py_lib.dataset.postgresql.Table")
-def test_read_reads_all_columns_when_none_specified(mock_table: MagicMock, mock_read_sql: MagicMock) -> None:
+def test_read_reads_all_columns_when_none_specified(mock_table: MagicMock) -> None:
     """
     It reads all columns when no columns are specified.
     """
@@ -72,10 +83,10 @@ def test_read_reads_all_columns_when_none_specified(mock_table: MagicMock, mock_
         Column("status", String),
     )
     mock_table.return_value = real_table
-    mock_read_sql.return_value = [create_test_dataframe()]
 
     props = PostgreSQLDatasetSettings(table="test_table")
     linked_service = create_mock_linked_service()
+    _mock_read_rows(linked_service, create_test_dataframe().to_dict("records"))
     dataset = PostgreSQLDataset(
         id=uuid.uuid4(),
         name="test-dataset",
@@ -86,12 +97,10 @@ def test_read_reads_all_columns_when_none_specified(mock_table: MagicMock, mock_
     dataset.read()
     assert dataset.output is not None
     assert isinstance(dataset.output, pd.DataFrame)
-    assert dataset.next is False
 
 
-@patch("pandas.read_sql")
 @patch("ds_provider_postgresql_py_lib.dataset.postgresql.Table")
-def test_read_applies_column_selection(mock_table: MagicMock, mock_read_sql: MagicMock) -> None:
+def test_read_applies_column_selection(mock_table: MagicMock) -> None:
     """
     It applies column selection when specified.
     """
@@ -104,13 +113,13 @@ def test_read_applies_column_selection(mock_table: MagicMock, mock_read_sql: Mag
         Column("status", String),
     )
     mock_table.return_value = real_table
-    mock_read_sql.return_value = [create_test_dataframe()]
 
     props = PostgreSQLDatasetSettings(
         table="test_table",
         read=ReadSettings(columns=["id", "name"]),
     )
     linked_service = create_mock_linked_service()
+    _mock_read_rows(linked_service, [{"id": 1, "name": "A"}])
     dataset = PostgreSQLDataset(
         id=uuid.uuid4(),
         name="test-dataset",
@@ -122,9 +131,8 @@ def test_read_applies_column_selection(mock_table: MagicMock, mock_read_sql: Mag
     assert dataset.output is not None
 
 
-@patch("pandas.read_sql")
 @patch("ds_provider_postgresql_py_lib.dataset.postgresql.Table")
-def test_read_applies_filters(mock_table: MagicMock, mock_read_sql: MagicMock) -> None:
+def test_read_applies_filters(mock_table: MagicMock) -> None:
     """
     It applies filters to the WHERE clause.
     """
@@ -137,13 +145,13 @@ def test_read_applies_filters(mock_table: MagicMock, mock_read_sql: MagicMock) -
         Column("status", String),
     )
     mock_table.return_value = real_table
-    mock_read_sql.return_value = [create_test_dataframe()]
 
     props = PostgreSQLDatasetSettings(
         table="test_table",
         read=ReadSettings(filters={"status": "active"}),
     )
     linked_service = create_mock_linked_service()
+    _mock_read_rows(linked_service, create_test_dataframe().to_dict("records"))
     dataset = PostgreSQLDataset(
         id=uuid.uuid4(),
         name="test-dataset",
@@ -155,9 +163,8 @@ def test_read_applies_filters(mock_table: MagicMock, mock_read_sql: MagicMock) -
     assert dataset.output is not None
 
 
-@patch("pandas.read_sql")
 @patch("ds_provider_postgresql_py_lib.dataset.postgresql.Table")
-def test_read_applies_order_by(mock_table: MagicMock, mock_read_sql: MagicMock) -> None:
+def test_read_applies_order_by(mock_table: MagicMock) -> None:
     """
     It applies order_by to the ORDER BY clause.
     """
@@ -169,13 +176,13 @@ def test_read_applies_order_by(mock_table: MagicMock, mock_read_sql: MagicMock) 
         Column("name", String),
     )
     mock_table.return_value = real_table
-    mock_read_sql.return_value = [create_test_dataframe()]
 
     props = PostgreSQLDatasetSettings(
         table="test_table",
         read=ReadSettings(order_by=["id"]),
     )
     linked_service = create_mock_linked_service()
+    _mock_read_rows(linked_service, create_test_dataframe().to_dict("records"))
     dataset = PostgreSQLDataset(
         id=uuid.uuid4(),
         name="test-dataset",
@@ -187,9 +194,8 @@ def test_read_applies_order_by(mock_table: MagicMock, mock_read_sql: MagicMock) 
     assert dataset.output is not None
 
 
-@patch("pandas.read_sql")
 @patch("ds_provider_postgresql_py_lib.dataset.postgresql.Table")
-def test_read_applies_limit(mock_table: MagicMock, mock_read_sql: MagicMock) -> None:
+def test_read_applies_limit(mock_table: MagicMock) -> None:
     """
     It applies limit to the query.
     """
@@ -201,13 +207,13 @@ def test_read_applies_limit(mock_table: MagicMock, mock_read_sql: MagicMock) -> 
         Column("name", String),
     )
     mock_table.return_value = real_table
-    mock_read_sql.return_value = [create_test_dataframe()]
 
     props = PostgreSQLDatasetSettings(
         table="test_table",
         read=ReadSettings(limit=10),
     )
     linked_service = create_mock_linked_service()
+    _mock_read_rows(linked_service, create_test_dataframe().to_dict("records"))
     dataset = PostgreSQLDataset(
         id=uuid.uuid4(),
         name="test-dataset",
@@ -219,11 +225,10 @@ def test_read_applies_limit(mock_table: MagicMock, mock_read_sql: MagicMock) -> 
     assert dataset.output is not None
 
 
-@patch("pandas.read_sql")
 @patch("ds_provider_postgresql_py_lib.dataset.postgresql.Table")
-def test_read_sets_schema_from_content(mock_table: MagicMock, mock_read_sql: MagicMock) -> None:
+def test_read_sets_schema_from_content(mock_table: MagicMock) -> None:
     """
-    It sets schema from content after reading.
+    It populates output from content after reading.
     """
     metadata = MetaData()
     real_table = Table(
@@ -234,10 +239,10 @@ def test_read_sets_schema_from_content(mock_table: MagicMock, mock_read_sql: Mag
     )
     mock_table.return_value = real_table
     df = create_test_dataframe()
-    mock_read_sql.return_value = [df]
 
     props = PostgreSQLDatasetSettings(table="test_table")
     linked_service = create_mock_linked_service()
+    _mock_read_rows(linked_service, df.to_dict("records"))
     dataset = PostgreSQLDataset(
         id=uuid.uuid4(),
         name="test-dataset",
@@ -246,13 +251,12 @@ def test_read_sets_schema_from_content(mock_table: MagicMock, mock_read_sql: Mag
         settings=props,
     )
     dataset.read()
-    assert dataset.schema is not None
-    assert len(dataset.schema) > 0
+    assert dataset.output is not None
+    assert len(dataset.output) == len(df)
 
 
-@patch("pandas.read_sql")
 @patch("ds_provider_postgresql_py_lib.dataset.postgresql.Table")
-def test_read_wraps_exception_into_read_error(mock_table: MagicMock, mock_read_sql: MagicMock) -> None:
+def test_read_wraps_exception_into_read_error(mock_table: MagicMock) -> None:
     """
     It wraps exceptions into ReadError with correct details.
     """
@@ -264,10 +268,10 @@ def test_read_wraps_exception_into_read_error(mock_table: MagicMock, mock_read_s
         Column("name", String),
     )
     mock_table.return_value = real_table
-    mock_read_sql.side_effect = Exception("Database error")
 
     props = PostgreSQLDatasetSettings(table="test_table")
     linked_service = create_mock_linked_service()
+    cast("Any", linked_service)._engine._connection.execute.side_effect = Exception("Database error")
     dataset = PostgreSQLDataset(
         id=uuid.uuid4(),
         name="test-dataset",
@@ -280,3 +284,71 @@ def test_read_wraps_exception_into_read_error(mock_table: MagicMock, mock_read_s
     assert exc_info.value.status_code == 500
     assert "failed to read" in exc_info.value.message.lower()
     assert exc_info.value.details["table"] == "test_table"
+
+
+@patch("ds_provider_postgresql_py_lib.dataset.postgresql.Table")
+def test_read_wraps_no_such_table_into_read_error(mock_table: MagicMock) -> None:
+    """
+    It wraps missing table reflection into ReadError.
+    """
+    mock_table.side_effect = NoSuchTableError("test_table")
+
+    props = PostgreSQLDatasetSettings(table="test_table", schema="public")
+    linked_service = create_mock_linked_service()
+    dataset = PostgreSQLDataset(
+        id=uuid.uuid4(),
+        name="test-dataset",
+        version="1.0.0",
+        linked_service=cast("Any", linked_service),
+        settings=props,
+    )
+    with pytest.raises(ReadError) as exc_info:
+        dataset.read()
+    assert exc_info.value.status_code == 404
+    assert "does not exist" in exc_info.value.message.lower()
+    assert exc_info.value.details["table"] == "test_table"
+
+
+def test_read_raises_when_limit_is_non_positive() -> None:
+    """It returns ReadError when limit is zero or negative."""
+    props = PostgreSQLDatasetSettings(table="test_table", read=ReadSettings(limit=0))
+    linked_service = create_mock_linked_service()
+    dataset = PostgreSQLDataset(
+        id=uuid.uuid4(),
+        name="test-dataset",
+        version="1.0.0",
+        linked_service=cast("Any", linked_service),
+        settings=props,
+    )
+
+    with pytest.raises(ReadError) as exc_info:
+        dataset.read()
+
+    assert exc_info.value.status_code == 400
+    assert "limit must be greater than 0" in exc_info.value.message.lower()
+    assert exc_info.value.details["limit"] == 0
+    assert "settings" in exc_info.value.details
+
+
+def test_read_raises_when_order_by_direction_is_invalid() -> None:
+    """It returns ReadError when order_by tuple direction is invalid."""
+    props = PostgreSQLDatasetSettings(
+        table="test_table",
+        read=ReadSettings(order_by=[("id", "sideways")]),
+    )
+    linked_service = create_mock_linked_service()
+    dataset = PostgreSQLDataset(
+        id=uuid.uuid4(),
+        name="test-dataset",
+        version="1.0.0",
+        linked_service=cast("Any", linked_service),
+        settings=props,
+    )
+
+    with pytest.raises(ReadError) as exc_info:
+        dataset.read()
+
+    assert exc_info.value.status_code == 400
+    assert "invalid order_by direction" in exc_info.value.message.lower()
+    assert exc_info.value.details["invalid_order_by"] == [{"column": "id", "direction": "sideways"}]
+    assert "settings" in exc_info.value.details

@@ -82,7 +82,7 @@ def test_test_connection_auto_connects_if_not_connected(mock_create_engine: Magi
 
     success, message = linked_service.test_connection()
     assert success is True
-    assert "connection successfully tested" in message.lower()
+    assert "successfully tested" in message.lower()
     assert linked_service.engine is not None
     mock_create_engine.assert_called_once()
 
@@ -131,4 +131,47 @@ def test_test_connection_returns_false_when_engine_creation_fails(mock_create_en
 
     success, message = linked_service.test_connection()
     assert success is False
-    assert "failed to create engine" in message.lower()
+    assert "connection test failed" in message.lower()
+
+
+def test_test_connection_returns_false_when_connect_does_not_create_engine() -> None:
+    """It returns a deterministic failure when connect leaves engine unset."""
+    props = PostgreSQLLinkedServiceSettings(uri="postgresql://user:pass@localhost/db")
+    linked_service = PostgreSQLLinkedService(
+        id=uuid.uuid4(),
+        name="test-linked-service",
+        version="1.0.0",
+        settings=props,
+    )
+    linked_service.connect = MagicMock(return_value=None)  # type: ignore[method-assign]
+
+    success, message = linked_service.test_connection()
+
+    assert success is False
+    assert message == "Failed to create engine"
+
+
+def test_is_authentication_error_true_for_message_marker() -> None:
+    """It detects authentication errors from message markers."""
+    props = PostgreSQLLinkedServiceSettings(uri="postgresql://user:pass@localhost/db")
+    linked_service = PostgreSQLLinkedService(
+        id=uuid.uuid4(),
+        name="test-linked-service",
+        version="1.0.0",
+        settings=props,
+    )
+
+    assert linked_service._is_authentication_error(Exception("password authentication failed for user")) is True
+
+
+def test_is_authentication_error_false_for_non_auth_error() -> None:
+    """It returns False for non-authentication exceptions."""
+    props = PostgreSQLLinkedServiceSettings(uri="postgresql://user:pass@localhost/db")
+    linked_service = PostgreSQLLinkedService(
+        id=uuid.uuid4(),
+        name="test-linked-service",
+        version="1.0.0",
+        settings=props,
+    )
+
+    assert linked_service._is_authentication_error(Exception("could not connect to host")) is False

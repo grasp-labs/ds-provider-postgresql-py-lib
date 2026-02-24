@@ -15,7 +15,10 @@ from __future__ import annotations
 import uuid
 from unittest.mock import MagicMock, patch
 
+import pytest
+from ds_resource_plugin_py_lib.common.resource.linked_service.errors import AuthenticationError, ConnectionError
 from sqlalchemy import Engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import Pool
 
 from ds_provider_postgresql_py_lib.linked_service.postgresql import (
@@ -191,4 +194,58 @@ def test_close_does_nothing_when_not_connected() -> None:
 
     assert linked_service.engine is None
     linked_service.close()
+    assert linked_service.engine is None
+
+
+class _DriverAuthError(Exception):
+    """Driver-level auth error stub carrying pgcode."""
+
+    def __init__(self, pgcode: str) -> None:
+        self.pgcode = pgcode
+        super().__init__("auth failed")
+
+
+class _WrappedSqlAlchemyError(SQLAlchemyError):
+    """SQLAlchemyError wrapper with .orig for auth classification checks."""
+
+    def __init__(self, pgcode: str) -> None:
+        super().__init__("sqlalchemy auth error")
+        self.orig = _DriverAuthError(pgcode)
+
+
+@patch("ds_provider_postgresql_py_lib.linked_service.postgresql.create_engine")
+def test_connect_raises_authentication_error_for_auth_sql_state(mock_create_engine: MagicMock) -> None:
+    """It raises AuthenticationError for PostgreSQL auth SQLSTATE codes."""
+    mock_create_engine.side_effect = _WrappedSqlAlchemyError("28P01")
+    props = PostgreSQLLinkedServiceSettings(uri="postgresql://user:bad@localhost/db")
+    linked_service = PostgreSQLLinkedService(
+        id=uuid.uuid4(),
+        name="test-linked-service",
+        version="1.0.0",
+        settings=props,
+    )
+
+    with pytest.raises(AuthenticationError) as exc_info:
+        linked_service.connect()
+
+    assert "failed to authenticate" in exc_info.value.message.lower()
+    assert linked_service.engine is None
+
+
+@patch("ds_provider_postgresql_py_lib.linked_service.postgresql.create_engine")
+def test_connect_raises_connection_error_for_non_auth_sqlalchemy_error(mock_create_engine: MagicMock) -> None:
+    """It raises ConnectionError when SQLAlchemy fails for non-auth reasons."""
+    mock_create_engine.side_effect = SQLAlchemyError("network timeout")
+    props = PostgreSQLLinkedServiceSettings(uri="postgresql://user:pass@localhost/db")
+    linked_service = PostgreSQLLinkedService(
+        id=uuid.uuid4(),
+        name="test-linked-service",
+        version="1.0.0",
+        settings=props,
+    )
+
+    with pytest.raises(ConnectionError) as exc_info:
+        linked_service.connect()
+
+    assert "failed to establish postgresql connection" in exc_info.value.message.lower()
     assert linked_service.engine is None

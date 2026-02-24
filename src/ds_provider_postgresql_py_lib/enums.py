@@ -6,9 +6,9 @@ Constants for PostgreSQL provider.
 
 Example:
     >>> ResourceType.LINKED_SERVICE
-    'DS.RESOURCE.LINKED_SERVICE.POSTGRESQL'
+    'ds.resource.linked_service.postgresql'
     >>> ResourceType.DATASET
-    'DS.RESOURCE.DATASET.POSTGRESQL'
+    'ds.resource.dataset.postgresql'
 """
 
 from enum import StrEnum
@@ -19,5 +19,5 @@ class ResourceType(StrEnum):
     Constants for PostgreSQL provider.
     """
 
-    LINKED_SERVICE = "DS.RESOURCE.LINKED_SERVICE.POSTGRESQL"
-    DATASET = "DS.RESOURCE.DATASET.POSTGRESQL"
+    LINKED_SERVICE = "ds.resource.linked_service.postgresql"
+    DATASET = "ds.resource.dataset.postgresql"
