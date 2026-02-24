@@ -1,91 +1,128 @@
 # ds-provider-postgresql-py-lib
 
-A Python package from the ds-common library collection.
+A PostgreSQL provider for the DS resource plugin ecosystem.
 
 ## Installation
-
-Install the package using pip:
 
 ```bash
 pip install ds-provider-postgresql-py-lib
 ```
 
-Or using uv (recommended):
-
-```bash
-uv pip install ds-provider-postgresql-py-lib
-```
-
-## Quick Start
-
-```python
-from ds_provider_postgresql_py_lib import __version__
-
-print(f"ds-provider-postgresql-py-lib version: {__version__}")
-```
-
 ## Features
 
-<!-- List your package features here -->
-- Feature 1: Description of feature 1
-- Feature 2: Description of feature 2
-- Feature 3: Description of feature 3
+- PostgreSQL linked service with connection pooling and health checks.
+- PostgreSQL dataset implementation with support for:
+  - `read()`
+  - `create()`
+  - `update()`
+  - `upsert()`
+  - `delete()`
+  - `purge()`
+- DS resource typing via:
+  - `ds.resource.linked_service.postgresql`
+  - `ds.resource.dataset.postgresql`
 
 ## Usage
 
-<!-- Add usage examples here -->
+### Public exports
 
 ```python
-# Example usage
-import ds_provider_postgresql_py_lib
+from ds_provider_postgresql_py_lib import (
+    PostgreSQLDataset,
+    PostgreSQLDatasetSettings,
+    PostgreSQLLinkedService,
+    PostgreSQLLinkedServiceSettings,
+    __version__,
+)
+```
 
-# Your code examples here
+### Minimal linked service example
+
+```python
+import os
+import uuid
+
+from ds_provider_postgresql_py_lib import (
+    PostgreSQLLinkedService,
+    PostgreSQLLinkedServiceSettings,
+)
+
+linked_service = PostgreSQLLinkedService(
+    id=uuid.uuid4(),
+    name="postgres-linked-service",
+    version="1.0.0",
+    settings=PostgreSQLLinkedServiceSettings(
+        uri=os.getenv("DATABASE_URI", ""),
+    ),
+)
+
+linked_service.connect()
+ok, message = linked_service.test_connection()
+print(ok, message)
+```
+
+### Minimal dataset read example
+
+```python
+import os
+import uuid
+
+from ds_provider_postgresql_py_lib import (
+    PostgreSQLDataset,
+    PostgreSQLDatasetSettings,
+    PostgreSQLLinkedService,
+    PostgreSQLLinkedServiceSettings,
+)
+from ds_provider_postgresql_py_lib.dataset.postgresql import ReadSettings
+
+dataset = PostgreSQLDataset(
+    id=uuid.uuid4(),
+    name="postgres-dataset",
+    version="1.0.0",
+    linked_service=PostgreSQLLinkedService(
+        id=uuid.uuid4(),
+        name="postgres-linked-service",
+        version="1.0.0",
+        settings=PostgreSQLLinkedServiceSettings(
+            uri=os.getenv("DATABASE_URI", ""),
+        ),
+    ),
+    settings=PostgreSQLDatasetSettings(
+        schema="public",
+        table="test",
+        read=ReadSettings(limit=10),
+    ),
+)
+
+dataset.linked_service.connect()
+dataset.read()
+print(dataset.output)
 ```
 
 ## Requirements
 
-- Python 3.11 or higher
-- <!-- List any required dependencies -->
-
-## Optional Dependencies
-
-<!-- List optional dependencies if any -->
-- Optional dependency 1: Description
-- Optional dependency 2: Description
+- Python 3.11+
+- See `pyproject.toml` for the full dependency set.
 
 ## Documentation
 
-Full documentation is available at:
-
-- [GitHub Repository](https://github.com/grasp-labs/ds-provider-postgresql-py-lib)
-- [Documentation Site](https://grasp-labs.github.io/ds-provider-postgresql-py-lib/)
+- Repository: <https://github.com/grasp-labs/ds-provider-postgresql-py-lib>
+- Docs: <https://grasp-labs.github.io/ds-provider-postgresql-py-lib/>
 
 ## Development
 
-To contribute or set up a development environment:
-
 ```bash
-# Clone the repository
 git clone https://github.com/grasp-labs/ds-provider-postgresql-py-lib.git
 cd ds-provider-postgresql-py-lib
-
-# Install development dependencies
 uv sync --all-extras --dev
-
-# Run tests
 make test
 ```
 
-See the [README](https://github.com/grasp-labs/ds-provider-postgresql-py-lib#readme)
-for more information.
-
 ## License
 
-This package is licensed under the Apache License 2.0.
-See the [LICENSE-APACHE](https://github.com/grasp-labs/ds-provider-postgresql-py-lib/blob/main/LICENSE-APACHE)
-file for details.
+Apache-2.0. See `LICENSE-APACHE`.
 
 ## Support
 
-- **Issues**: [GitHub Issues](https://github.com/grasp-labs/ds-provider-postgresql-py-lib/issues)
-- **Releases**: [GitHub Releases](https://github.com/grasp-labs/ds-provider-postgresql-py-lib/releases)
+- Issues: <https://github.com/grasp-labs/ds-provider-postgresql-py-lib/issues>
+- Releases: <https://github.com/grasp-labs/ds-provider-postgresql-py-lib/releases>
