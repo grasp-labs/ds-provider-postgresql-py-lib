@@ -6,7 +6,7 @@ Constants for PostgreSQL provider.
 
 Example:
     >>> ResourceType.LINKED_SERVICE
-    'ds.resource.linked_service.postgresql'
+    'ds.resource.linked-service.postgresql'
     >>> ResourceType.DATASET
     'ds.resource.dataset.postgresql'
 """
@@ -19,5 +19,5 @@ class ResourceType(StrEnum):
     Constants for PostgreSQL provider.
     """
 
-    LINKED_SERVICE = "ds.resource.linked_service.postgresql"
+    LINKED_SERVICE = "ds.resource.linked-service.postgresql"
     DATASET = "ds.resource.dataset.postgresql"
