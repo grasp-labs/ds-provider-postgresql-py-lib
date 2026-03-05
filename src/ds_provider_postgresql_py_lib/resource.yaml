@@ -7,7 +7,7 @@ linked_service:
     type: ds.resource.linked_service.postgresql
     version: 1.0.0
     description: PostgreSQL linked service
-    class_name: ds_provider_postgresql_py_lib.linked_service.postgresql.PostgreSQLLinkedService
+    class_name: ds_provider_postgresql_py_lib.linked-service.postgresql.PostgreSQLLinkedService
 
 dataset:
   - name: PostgreSQL
