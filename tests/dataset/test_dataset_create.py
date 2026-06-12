@@ -313,3 +313,69 @@ def test_create_wraps_exception_into_write_error() -> None:
     assert exc_info.value.status_code == 500
     assert "failed to write" in exc_info.value.message.lower()
     assert exc_info.value.details["table"] == "test_table"
+
+
+def test_create_error_truncates_large_sqlalchemy_exception_text() -> None:
+    """
+    It avoids copying unbounded SQL/parameter payloads into errors and logs.
+    """
+    props = PostgreSQLDatasetSettings(table="test_table")
+    linked_service = create_mock_linked_service()
+    dataset = PostgreSQLDataset(
+        id=uuid.uuid4(),
+        name="test-dataset",
+        version="1.0.0",
+        linked_service=cast("Any", linked_service),
+        settings=props,
+    )
+    dataset.input = pd.DataFrame({"id": [1], "description": ["x" * 10]})
+    long_exception_text = "INSERT INTO table VALUES " + ("x" * 5000)
+    dataset._get_table = MagicMock(return_value=MagicMock())  # type: ignore[method-assign]
+    dataset._copy_into_table = MagicMock(side_effect=RuntimeError(long_exception_text))  # type: ignore[method-assign]
+    mock_inspector = MagicMock()
+    mock_inspector.has_table.return_value = True
+
+    with (
+        patch("ds_provider_postgresql_py_lib.dataset.postgresql.inspect", return_value=mock_inspector),
+        patch("ds_provider_postgresql_py_lib.dataset.postgresql.logger") as mock_logger,
+        pytest.raises(CreateError) as exc_info,
+    ):
+        dataset.create()
+
+    assert len(exc_info.value.message) < 900
+    assert "truncated" in exc_info.value.message
+    assert "x" * 3000 not in exc_info.value.message
+    logged_message = mock_logger.error.call_args_list[-1].args[1]
+    assert len(logged_message) <= 800
+    assert "x" * 3000 not in logged_message
+
+
+def test_create_error_removes_sqlalchemy_sql_payload() -> None:
+    """
+    It strips SQLAlchemy's rendered SQL/parameter section from CreateError.
+    """
+    props = PostgreSQLDatasetSettings(table="test_table")
+    linked_service = create_mock_linked_service()
+    dataset = PostgreSQLDataset(
+        id=uuid.uuid4(),
+        name="test-dataset",
+        version="1.0.0",
+        linked_service=cast("Any", linked_service),
+        settings=props,
+    )
+    dataset.input = pd.DataFrame({"id": [1], "description": ["x" * 10]})
+    exception_text = "driver failed before SQL [SQL: INSERT INTO table VALUES ('secret')] [parameters: ('secret',)]"
+    dataset._get_table = MagicMock(return_value=MagicMock())  # type: ignore[method-assign]
+    dataset._copy_into_table = MagicMock(side_effect=RuntimeError(exception_text))  # type: ignore[method-assign]
+    mock_inspector = MagicMock()
+    mock_inspector.has_table.return_value = True
+
+    with (
+        patch("ds_provider_postgresql_py_lib.dataset.postgresql.inspect", return_value=mock_inspector),
+        pytest.raises(CreateError) as exc_info,
+    ):
+        dataset.create()
+
+    assert "driver failed before SQL" in exc_info.value.message
+    assert "INSERT INTO" not in exc_info.value.message
+    assert "parameters" not in exc_info.value.message
