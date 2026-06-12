@@ -156,6 +156,7 @@ class PostgreSQLLinkedService(
                 max_overflow=self.settings.max_overflow,
                 pool_timeout=self.settings.pool_timeout,
                 pool_recycle=self.settings.pool_recycle,
+                hide_parameters=True,
             )
             with self._engine.connect():
                 pass

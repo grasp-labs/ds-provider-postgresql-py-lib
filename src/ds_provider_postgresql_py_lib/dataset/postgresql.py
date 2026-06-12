@@ -84,6 +84,30 @@ from ..utils.sql import quote_identifier
 
 logger = Logger.get_logger(__name__, package=True)
 
+MAX_ERROR_MESSAGE_LENGTH = 800
+TRUNCATION_SUFFIX = "... [truncated]"
+
+
+def _truncate_text(value: Any, max_length: int = MAX_ERROR_MESSAGE_LENGTH) -> str:
+    """
+    Convert a value to text and cap its length for logs and error responses.
+    """
+    text_value = str(value)
+    if len(text_value) <= max_length:
+        return text_value
+    return f"{text_value[: max_length - len(TRUNCATION_SUFFIX)]}{TRUNCATION_SUFFIX}"
+
+
+def _format_exception(exc: Exception) -> str:
+    """
+    Return a bounded exception string.
+
+    SQLAlchemy DBAPI exceptions can include full statements and parameter
+    payloads. Keeping this bounded prevents large clone batches from being
+    copied into logs or API error messages.
+    """
+    return _truncate_text(exc)
+
 
 @dataclass(kw_only=True)
 class CreateSettings(Serializable):
@@ -309,9 +333,10 @@ class PostgreSQLDataset(
                 details={**(exc.details or {}), "settings": self.settings.create.serialize()},
             ) from exc
         except Exception as exc:
-            logger.error("Create failed: %s", exc)
+            error_message = _format_exception(exc)
+            logger.error("Create failed: %s", error_message)
             raise CreateError(
-                message=f"Failed to write data to table: {exc!s}",
+                message=f"Failed to write data to table: {error_message}",
                 status_code=500,
                 details={
                     "table": self.settings.table,
@@ -345,7 +370,7 @@ class PostgreSQLDataset(
             if self.settings.read.limit is not None:
                 stmt = stmt.limit(self.settings.read.limit)
 
-            logger.debug("Executing query: %s", stmt)
+            logger.debug("Executing query: %s", _truncate_text(stmt))
             with self.linked_service.connection.connect() as conn:
                 rows = conn.execute(stmt).mappings().all()
             self.output = pd.DataFrame.from_records(rows)
@@ -374,14 +399,15 @@ class PostgreSQLDataset(
                 details=details,
             ) from exc
         except Exception as exc:
-            logger.error("Failed to read data from table: %s", exc)
+            error_message = _format_exception(exc)
+            logger.error("Failed to read data from table: %s", error_message)
             raise ReadError(
-                message=f"Failed to read data from table: {exc!s}",
+                message=f"Failed to read data from table: {error_message}",
                 status_code=500,
                 details={
                     "table": self.settings.table,
                     "schema": self.settings.schema,
-                    "query": str(stmt) if stmt is not None else None,
+                    "query": _truncate_text(stmt) if stmt is not None else None,
                     "settings": self.settings.read.serialize(),
                 },
             ) from exc
@@ -443,9 +469,10 @@ class PostgreSQLDataset(
             self.output = output_from_rows(table, deleted_rows)
             logger.debug("Delete completed successfully. Rows deleted=%d", len(self.output))
         except Exception as exc:
-            logger.error("Delete failed: %s", exc)
+            error_message = _format_exception(exc)
+            logger.error("Delete failed: %s", error_message)
             raise DeleteError(
-                message=f"Failed to delete rows from table: {exc!s}",
+                message=f"Failed to delete rows from table: {error_message}",
                 status_code=500,
                 details={
                     "table": self.settings.table,
@@ -525,9 +552,10 @@ class PostgreSQLDataset(
             self.output = output_from_rows(table, updated_rows)
             logger.debug("Update completed successfully. Rows updated=%d", len(self.output))
         except Exception as exc:
-            logger.error("Update failed: %s", exc)
+            error_message = _format_exception(exc)
+            logger.error("Update failed: %s", error_message)
             raise UpdateError(
-                message=f"Failed to update rows in table: {exc!s}",
+                message=f"Failed to update rows in table: {error_message}",
                 status_code=500,
                 details={
                     "table": self.settings.table,
@@ -605,9 +633,10 @@ class PostgreSQLDataset(
             self.output = output_from_rows(table, upserted_rows)
             logger.debug("Upsert completed successfully. Rows returned=%d", len(self.output))
         except Exception as exc:
-            logger.error("Upsert failed: %s", exc)
+            error_message = _format_exception(exc)
+            logger.error("Upsert failed: %s", error_message)
             raise UpsertError(
-                message=f"Failed to upsert rows in table: {exc!s}",
+                message=f"Failed to upsert rows in table: {error_message}",
                 status_code=500,
                 details={
                     "table": self.settings.table,
@@ -660,9 +689,10 @@ class PostgreSQLDataset(
                     conn.execute(sa_delete(table))
             logger.debug("Purge completed successfully.")
         except Exception as exc:
-            logger.error("Purge failed: %s", exc)
+            error_message = _format_exception(exc)
+            logger.error("Purge failed: %s", error_message)
             raise PurgeError(
-                message=f"Failed to purge table: {exc!s}",
+                message=f"Failed to purge table: {error_message}",
                 status_code=500,
                 details={
                     "table": self.settings.table,

@@ -80,7 +80,29 @@ def test_connect_uses_correct_pool_parameters(mock_create_engine: MagicMock) -> 
         max_overflow=20,
         pool_timeout=60,
         pool_recycle=7200,
+        hide_parameters=True,
     )
+
+
+@patch("ds_provider_postgresql_py_lib.linked_service.postgresql.create_engine")
+def test_connect_hides_sqlalchemy_parameters(mock_create_engine: MagicMock) -> None:
+    """
+    It hides SQLAlchemy statement parameters in DBAPI errors.
+    """
+    mock_engine = MagicMock(spec=Engine)
+    mock_engine.pool = MagicMock(spec=Pool)
+    mock_create_engine.return_value = mock_engine
+
+    props = PostgreSQLLinkedServiceSettings(uri="postgresql://user:pass@localhost/db")
+    linked_service = PostgreSQLLinkedService(
+        id=uuid.uuid4(),
+        name="test-linked-service",
+        version="1.0.0",
+        settings=props,
+    )
+    linked_service.connect()
+
+    assert mock_create_engine.call_args.kwargs["hide_parameters"] is True
 
 
 @patch("ds_provider_postgresql_py_lib.linked_service.postgresql.create_engine")
